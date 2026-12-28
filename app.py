@@ -113,10 +113,7 @@ def load_colorizer_model():
     from urllib.parse import urlunparse
     pts_url = urlunparse(("https", "huggingface.co", "/spaces/fffiloni/OpenCV-Colorization/resolve/main/pts_in_hull.npy", "", "", ""))
     model_url_1 = urlunparse(("https", "huggingface.co", "/spaces/fffiloni/OpenCV-Colorization/resolve/main/colorization_release_v2.caffemodel", "", "", ""))
-    model_url_2 = urlunparse(("https", "www.dropbox.com", "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
-
-    if not os.path.exists(pts_path) or os.path.getsize(pts_path) < 2000:
-
+    model_url_2 = urlunparse(("https", "https://dropbox.com", "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
 
     if not os.path.exists(pts_path) or os.path.getsize(pts_path) < 2000:
         with st.spinner("Színpaletta fájl letöltése..."):
@@ -139,6 +136,7 @@ def load_colorizer_model():
     net.getLayer(conv8).blobs = [np.full([1, 313], 2.606, dtype="float32")]
     
     return net
+
 
 def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
     img_np = np.array(pil_img)
