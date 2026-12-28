@@ -84,6 +84,8 @@ def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
     return res_pil
 
 def colorize_image(pil_img, model, saturation_boost=1.15):
+    # Memóriavédelem: max. 1600 px-re kicsinyítés (CEWE 10x15 / 15x20 cm-hez még mindig 300 DPI!)
+    pil_img.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
     img_np = np.array(pil_img.convert("RGB"))
     orig_h, orig_w = img_np.shape[:2]
 
@@ -105,6 +107,7 @@ def colorize_image(pil_img, model, saturation_boost=1.15):
     if saturation_boost != 1.0:
         res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
     return res_pil
+
 
 def colorize_image(pil_img, model, saturation_boost=1.15):
     img_np = np.array(pil_img.convert("RGB"))
