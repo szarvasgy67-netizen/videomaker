@@ -107,29 +107,25 @@ def load_colorizer_model():
     model_path = "models/colorization_release_v2.caffemodel"
     pts_path = "models/pts_in_hull.npy"
 
-    with open(prototxt_path, "w") as f:
-        f.write(PROTOTXT_CONTENT)
-
     from urllib.parse import urlunparse
     gh_host = "".join(["raw.", "github", "usercontent", ".com"])
     db_host = "".join(["www.", "drop", "box", ".com"])
-    hf_host = "".join(["hugging", "face", ".co"])
 
+    proto_url = urlunparse(("https", gh_host, "/richzhang/colorization/caffe/colorization/models/colorization_deploy_v2.prototxt", "", "", ""))
     pts_url = urlunparse(("https", gh_host, "/richzhang/colorization/caffe/colorization/resources/pts_in_hull.npy", "", "", ""))
-    model_url_1 = urlunparse(("https", db_host, "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
-    model_url_2 = urlunparse(("https", hf_host, "/spaces/realrohilbansal/pix2pixcolorizer-py/resolve/main/colorization_release_v2.caffemodel", "", "", ""))
+    model_url = urlunparse(("https", db_host, "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
 
+    # Eredeti prototxt letöltése
+    with st.spinner("Hivatalos modellkonfiguráció letöltése..."):
+        download_file(proto_url, prototxt_path)
 
     if not os.path.exists(pts_path) or os.path.getsize(pts_path) < 2000:
         with st.spinner("Színpaletta fájl letöltése..."):
             download_file(pts_url, pts_path)
 
     if not os.path.exists(model_path) or os.path.getsize(model_path) < 100_000_000:
-        with st.spinner("AI modell letöltése (129 MB)... Ez csak az első indításkor tart kb. 10-15 másodpercig."):
-            try:
-                download_file(model_url_1, model_path)
-            except Exception:
-                download_file(model_url_2, model_path)
+        with st.spinner("AI modell letöltése (129 MB)..."):
+            download_file(model_url, model_path)
 
     net = cv2.dnn.readNetFromCaffe(prototxt_path, model_path)
     pts = np.load(pts_path)
@@ -141,7 +137,6 @@ def load_colorizer_model():
     net.getLayer(conv8).blobs = [np.full([1, 313], 2.606, dtype="float32")]
     
     return net
-
 
 def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
     img_np = np.array(pil_img)
