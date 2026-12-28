@@ -5,10 +5,12 @@ from PIL import Image, ImageEnhance
 import io
 import zipfile
 import os
+import tempfile
 import torch
 import torch.nn as nn
 from skimage import color
 from urllib.parse import urlunparse
+from gradio_client import Client, handle_file
 
 st.set_page_config(page_title="AI Fotórestaurátor & CEWE Előkészítő", layout="wide")
 
@@ -34,7 +36,7 @@ def check_password():
 if not check_password():
     st.stop()
 
-# --- BEÉPÍTETT ECCV16 PYTORCH ARCHITEKTÚRA ---
+# --- HELYI ECCV16 PYTORCH MODELL ---
 class ECCVGenerator(nn.Module):
     def __init__(self, norm_layer=nn.BatchNorm2d):
         super().__init__()
@@ -63,7 +65,7 @@ class ECCVGenerator(nn.Module):
         return self.upsample4(out_reg) * 110.
 
 @st.cache_resource
-def load_model():
+def load_local_model():
     model = ECCVGenerator()
     host = "".join(["colorizers.", "s3.", "us-east-2.", "amazonaws.", "com"])
     weights_url = urlunparse(("https", host, "/colorization_release_v2-9b330a0b.pth", "", "", ""))
@@ -71,21 +73,17 @@ def load_model():
     model.load_state_dict(state_dict)
     model.eval()
     return model
-
 # --- KÉPFELDOLGOZÓ FÜGGVÉNYEK ---
 def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
     img_np = np.array(pil_img)
-    # Finom zajszűrés
     denoised = cv2.bilateralFilter(img_np, d=5, sigmaColor=35, sigmaSpace=35)
     
-    # CLAHE (adaptív kontrasztkiemelés, ami a halvány arcok és ruhák részleteit is előhozza)
     lab = cv2.cvtColor(denoised, cv2.COLOR_RGB2LAB)
     l, a, b = cv2.split(lab)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     l = clahe.apply(l)
     enhanced_np = cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2RGB)
 
-    # Élesítés
     gaussian = cv2.GaussianBlur(enhanced_np, (0, 0), 1.5)
     unsharp = cv2.addWeighted(enhanced_np, 1.0 + (sharpness_factor - 1.0) * 0.9, gaussian, -(sharpness_factor - 1.0) * 0.9, 0)
     
@@ -94,56 +92,54 @@ def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
         res_pil = ImageEnhance.Contrast(res_pil).enhance(contrast_factor)
     return res_pil
 
-
-def colorize_image(pil_img, model, saturation_boost=1.15):
+def colorize_local(pil_img, model, saturation_boost=1.05):
     pil_img.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
-    # Memóriavédelem: max. 1600 px-re kicsinyítés (CEWE 10x15 / 15x20 cm-hez még mindig 300 DPI!)
+    img_np = np.array(pil_img.convert("RGB"))
+    orig_h, orig_w = img_np.shape[:2]
+
+    img_lab_orig = color.rgb2lab(img_np)
+    tens_l_orig = torch.Tensor(img_lab_orig[:, :, 0])[None, None, :, :]
+
+    img_rs = cv2.resize(img_np, (256, 256), interpolation=cv2.INTER_CUBIC)
+    img_lab_rs = color.rgb2lab(img_rs)
+    tens_l_rs = torch.Tensor(img_lab_rs[:, :, 0])[None, None, :, :]
+
+    with torch.no_grad():
+        out_ab = model(tens_l_rs).cpu()
+
+    out_ab_orig = torch.nn.functional.interpolate(out_ab, size=(orig_h, orig_w), mode="bilinear", align_corners=False)
+    out_lab = torch.cat((tens_l_orig, out_ab_orig), dim=1)[0].numpy().transpose((1, 2, 0))
+    out_rgb = np.clip(color.lab2rgb(out_lab), 0, 1)
+
+    res_pil = Image.fromarray((out_rgb * 255).astype("uint8"))
+    if saturation_boost != 1.0:
+        res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
+    return res_pil
+
+def colorize_ddcolor_cloud(pil_img, saturation_boost=1.05):
     pil_img.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-    img_np = np.array(pil_img.convert("RGB"))
-    orig_h, orig_w = img_np.shape[:2]
+    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
+        pil_img.save(tmp.name, format="JPEG", quality=95)
+        tmp_path = tmp.name
 
-    img_lab_orig = color.rgb2lab(img_np)
-    tens_l_orig = torch.Tensor(img_lab_orig[:, :, 0])[None, None, :, :]
+    try:
+        space_name = "/".join(["piddnad", "DDColor"])
+        client = Client(space_name)
+        result = client.predict(
+            img=handle_file(tmp_path),
+            model_size="large",
+            input_size=512,
+            api_name="/predict"
+        )
+        out_path = result[0] if isinstance(result, (list, tuple)) else result
+        res_pil = Image.open(out_path).convert("RGB")
+        if saturation_boost != 1.0:
+            res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
+        return res_pil
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
-    img_rs = cv2.resize(img_np, (256, 256), interpolation=cv2.INTER_CUBIC)
-    img_lab_rs = color.rgb2lab(img_rs)
-    tens_l_rs = torch.Tensor(img_lab_rs[:, :, 0])[None, None, :, :]
-
-    with torch.no_grad():
-        out_ab = model(tens_l_rs).cpu()
-
-    out_ab_orig = torch.nn.functional.interpolate(out_ab, size=(orig_h, orig_w), mode="bilinear", align_corners=False)
-    out_lab = torch.cat((tens_l_orig, out_ab_orig), dim=1)[0].numpy().transpose((1, 2, 0))
-    out_rgb = np.clip(color.lab2rgb(out_lab), 0, 1)
-
-    res_pil = Image.fromarray((out_rgb * 255).astype("uint8"))
-    if saturation_boost != 1.0:
-        res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
-    return res_pil
-
-
-def colorize_image(pil_img, model, saturation_boost=1.15):
-    img_np = np.array(pil_img.convert("RGB"))
-    orig_h, orig_w = img_np.shape[:2]
-
-    img_lab_orig = color.rgb2lab(img_np)
-    tens_l_orig = torch.Tensor(img_lab_orig[:, :, 0])[None, None, :, :]
-
-    img_rs = cv2.resize(img_np, (256, 256), interpolation=cv2.INTER_CUBIC)
-    img_lab_rs = color.rgb2lab(img_rs)
-    tens_l_rs = torch.Tensor(img_lab_rs[:, :, 0])[None, None, :, :]
-
-    with torch.no_grad():
-        out_ab = model(tens_l_rs).cpu()
-
-    out_ab_orig = torch.nn.functional.interpolate(out_ab, size=(orig_h, orig_w), mode="bilinear", align_corners=False)
-    out_lab = torch.cat((tens_l_orig, out_ab_orig), dim=1)[0].numpy().transpose((1, 2, 0))
-    out_rgb = np.clip(color.lab2rgb(out_lab), 0, 1)
-
-    res_pil = Image.fromarray((out_rgb * 255).astype("uint8"))
-    if saturation_boost != 1.0:
-        res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
-    return res_pil
 def prepare_for_cewe(pil_img, paper_size):
     sizes = {
         "Eredeti arány megtartása (300 DPI)": None,
@@ -165,15 +161,20 @@ def prepare_for_cewe(pil_img, paper_size):
     canvas.paste(pil_img, offset)
     return canvas
 
+# --- FŐ FELHASZNÁLÓI FELÜLET ---
 st.title("🖼️ Régi Fotó Színező, Élesítő & CEWE Nyomtatás Előkészítő")
-st.markdown("Tölts fel régi fekete-fehér tablóképeket! A program kiélesíti a részleteket, kiszínezi a fotót, és **300 DPI-s, vágásbiztos CEWE fotópapír-méretre** alakítja.")
+
+tab_ddcolor, tab_local = st.tabs([
+    "✨ Csúcsminőségű AI (DDColor Felhő – ajánlott)",
+    "⚡ Gyors Helyi AI (ECCV16 – korlátlan)"
+])
 
 with st.sidebar:
-    st.header("⚙️ Beállítások")
+    st.header("⚙️ Képjavítás & Nyomtatás")
     do_colorize = st.checkbox("AI Színezés bekapcsolása", value=True)
-    saturation = st.slider("Színek élénksége", 0.8, 1.6, 1.15, 0.05)
-    sharpness = st.slider("Arcok élesítése (Unsharp Mask)", 1.0, 2.5, 1.5, 0.1)
-    contrast = st.slider("Kontraszt javítása", 0.8, 1.5, 1.1, 0.05)
+    saturation = st.slider("Színek élénksége", 0.8, 1.5, 1.05, 0.05)
+    sharpness = st.slider("Részletek élesítése", 1.0, 2.5, 1.4, 0.1)
+    contrast = st.slider("Kontraszt javítása", 0.8, 1.4, 1.05, 0.05)
     
     st.divider()
     st.subheader("🖨️ CEWE (DM / Rossmann) Méret")
@@ -187,57 +188,79 @@ with st.sidebar:
             "Eredeti arány megtartása (300 DPI)"
         ]
     )
-    st.info("💡 **Tipp:** A program vékony fehér kerettel illeszti a képet a papírméretre, így a DM/Rossmann automata biztosan nem vágja le senki fejét vagy nevét!")
+    st.info("💡 **Tipp:** Ha már máshol (pl. ImgUpscalerben) kiszíneztél egy képet, kapcsold ki az **AI Színezés** pipát, és az app csak kiélesíti és 300 DPI-s CEWE méretre igazítja!")
 
-uploaded_files = st.file_uploader(
-    "Húzd ide a lefotózott képeket (egyszerre többet is választhatsz)",
-    type=["jpg", "jpeg", "png", "webp"],
-    accept_multiple_files=True
-)
+def render_tab(mode):
+    uploaded_files = st.file_uploader(
+        "Húzd ide a lefotózott képeket (egyszerre többet is választhatsz)",
+        type=["jpg", "jpeg", "png", "webp"],
+        accept_multiple_files=True,
+        key=f"uploader_{mode}"
+    )
 
-if uploaded_files:
-    model = load_model() if do_colorize else None
-    zip_buffer = io.BytesIO()
-    
-    with zipfile.ZipFile(zip_buffer, "w") as zf:
-        for idx, file in enumerate(uploaded_files):
-            orig_img = Image.open(file).convert("RGB")
-            processed = sharpen_and_denoise(orig_img, sharpness, contrast)
-            
-            if do_colorize:
-                processed = colorize_image(processed, model, saturation)
-                processed = ImageEnhance.Sharpness(processed).enhance(1.15)
-            
-            final_img = prepare_for_cewe(processed, cewe_format)
-            
-            st.subheader(f"📷 {file.name}")
-            col1, col2 = st.columns(2)
-            with col1:
-                st.image(orig_img, caption="Eredeti fotó", use_container_width=True)
-            with col2:
-                st.image(final_img, caption="Kész (Színezett, élesített, CEWE-kész)", use_container_width=True)
-            
-            img_bytes = io.BytesIO()
-            final_img.save(img_bytes, format="JPEG", quality=95, dpi=(300, 300))
-            clean_name = f"CEWE_{os.path.splitext(file.name)[0]}.jpg"
-            
+    if uploaded_files:
+        local_model = load_local_model() if (do_colorize and mode == "local") else None
+        zip_buffer = io.BytesIO()
+        
+        with zipfile.ZipFile(zip_buffer, "w") as zf:
+            for idx, file in enumerate(uploaded_files):
+                orig_img = Image.open(file).convert("RGB")
+                
+                if do_colorize:
+                    if mode == "ddcolor":
+                        try:
+                            with st.spinner(f"✨ DDColor csúcsminőségű színezés folyamatban ({file.name})..."):
+                                colored = colorize_ddcolor_cloud(orig_img.copy(), saturation)
+                        except Exception as e:
+                            st.warning("⚠️ A felhős DDColor szerver épp túlterhelt, automatikusan átváltottam a helyi AI-ra.")
+                            if local_model is None:
+                                local_model = load_local_model()
+                            colored = colorize_local(orig_img.copy(), local_model, saturation)
+                    else:
+                        colored = colorize_local(orig_img.copy(), local_model, saturation)
+                else:
+                    colored = orig_img.copy()
+
+                processed = sharpen_and_denoise(colored, sharpness, contrast)
+                final_img = prepare_for_cewe(processed, cewe_format)
+                
+                st.subheader(f"📷 {file.name}")
+                col1, col2 = st.columns(2)
+                with col1:
+                    st.image(orig_img, caption="Eredeti fotó", width="stretch")
+                with col2:
+                    st.image(final_img, caption="Kész (Színezett, élesített, CEWE-kész)", width="stretch")
+                
+                img_bytes = io.BytesIO()
+                final_img.save(img_bytes, format="JPEG", quality=95, dpi=(300, 300))
+                clean_name = f"CEWE_{os.path.splitext(file.name)[0]}.jpg"
+                
+                st.download_button(
+                    label=f"⬇️ Letöltés egyesével ({clean_name})",
+                    data=img_bytes.getvalue(),
+                    file_name=clean_name,
+                    mime="image/jpeg",
+                    key=f"dl_{mode}_{idx}"
+                )
+                
+                zf.writestr(clean_name, img_bytes.getvalue())
+                st.divider()
+
+        if len(uploaded_files) > 1:
+            st.success(f"Minden ({len(uploaded_files)} db) kép elkészült 300 DPI-s CEWE nyomtatási minőségben!")
             st.download_button(
-                label=f"⬇️ Letöltés egyesével ({clean_name})",
-                data=img_bytes.getvalue(),
-                file_name=clean_name,
-                mime="image/jpeg",
-                key=f"dl_{idx}"
+                label="📦 Összes kész fotó letöltése egyben (ZIP)",
+                data=zip_buffer.getvalue(),
+                file_name=f"CEWE_kesz_{mode}.zip",
+                mime="application/zip",
+                type="primary",
+                key=f"zip_{mode}"
             )
-            
-            zf.writestr(clean_name, img_bytes.getvalue())
-            st.divider()
 
-    if len(uploaded_files) > 1:
-        st.success(f"Minden ({len(uploaded_files)} db) kép elkészült 300 DPI-s CEWE nyomtatási minőségben!")
-        st.download_button(
-            label="📦 Összes kész fotó letöltése egyben (ZIP)",
-            data=zip_buffer.getvalue(),
-            file_name="CEWE_kesz_tablokep_csomag.zip",
-            mime="application/zip",
-            type="primary"
-        )
+with tab_ddcolor:
+    st.caption("Ez a fül a modern **DDColor** modellt használja a felhőben – a fehér ruhák fehérek maradnak, a színek pedig olyanok lesznek, mint az eredeti színes filmeken.")
+    render_tab("ddcolor")
+
+with tab_local:
+    st.caption("Ez a fül a saját szervereden futó gyors modellt használja – akkor is működik, ha a felhős szerver épp foglalt.")
+    render_tab("local")
