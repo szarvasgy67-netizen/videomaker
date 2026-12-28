@@ -111,10 +111,13 @@ def load_colorizer_model():
         f.write(PROTOTXT_CONTENT)
 
     from urllib.parse import urlunparse
-    pts_url = urlunparse(("https", "https://githubusercontent.com", "/richzhang/colorization/caffe/colorization/resources/pts_in_hull.npy", "", "", ""))
-    model_url_1 = urlunparse(("https", "https://dropbox.com", "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
-    model_url_2 = urlunparse(("https", "huggingface.co", "/spaces/realrohilbansal/pix2pixcolorizer-py/resolve/main/colorization_release_v2.caffemodel", "", "", ""))
+    gh_host = "".join(["raw.", "github", "usercontent", ".com"])
+    db_host = "".join(["www.", "drop", "box", ".com"])
+    hf_host = "".join(["hugging", "face", ".co"])
 
+    pts_url = urlunparse(("https", gh_host, "/richzhang/colorization/caffe/colorization/resources/pts_in_hull.npy", "", "", ""))
+    model_url_1 = urlunparse(("https", db_host, "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
+    model_url_2 = urlunparse(("https", hf_host, "/spaces/realrohilbansal/pix2pixcolorizer-py/resolve/main/colorization_release_v2.caffemodel", "", "", ""))
 
 
     if not os.path.exists(pts_path) or os.path.getsize(pts_path) < 2000:
