@@ -5,7 +5,8 @@ from PIL import Image, ImageEnhance
 import io
 import zipfile
 import os
-import requests
+import torch
+from colorizers import siggraph17, preprocess_img, postprocess_tens
 
 st.set_page_config(page_title="AI Fotórestaurátor & CEWE Előkészítő", layout="wide")
 
@@ -31,112 +32,11 @@ def check_password():
 if not check_password():
     st.stop()
 
-PROTOTXT_CONTENT = """name: "L2Colorization"
-input: "data_l"
-input_shape { dim: 1 dim: 1 dim: 224 dim: 224 }
-layer { name: "bw_conv1_1" type: "Convolution" bottom: "data_l" top: "conv1_1" convolution_param { num_output: 64 pad: 1 kernel_size: 3 } }
-layer { name: "relu1_1" type: "ReLU" bottom: "conv1_1" top: "conv1_1" }
-layer { name: "conv1_2" type: "Convolution" bottom: "conv1_1" top: "conv1_2" convolution_param { num_output: 64 pad: 1 kernel_size: 3 stride: 2 } }
-layer { name: "relu1_2" type: "ReLU" bottom: "conv1_2" top: "conv1_2" }
-layer { name: "conv1_2norm" type: "BatchNorm" bottom: "conv1_2" top: "conv1_2norm" batch_norm_param { use_global_stats: true eps: 1e-5 } }
-layer { name: "conv2_1" type: "Convolution" bottom: "conv1_2norm" top: "conv2_1" convolution_param { num_output: 128 pad: 1 kernel_size: 3 } }
-layer { name: "relu2_1" type: "ReLU" bottom: "conv2_1" top: "conv2_1" }
-layer { name: "conv2_2" type: "Convolution" bottom: "conv2_1" top: "conv2_2" convolution_param { num_output: 128 pad: 1 kernel_size: 3 stride: 2 } }
-layer { name: "relu2_2" type: "ReLU" bottom: "conv2_2" top: "conv2_2" }
-layer { name: "conv2_2norm" type: "BatchNorm" bottom: "conv2_2" top: "conv2_2norm" batch_norm_param { use_global_stats: true eps: 1e-5 } }
-layer { name: "conv3_1" type: "Convolution" bottom: "conv2_2norm" top: "conv3_1" convolution_param { num_output: 256 pad: 1 kernel_size: 3 } }
-layer { name: "relu3_1" type: "ReLU" bottom: "conv3_1" top: "conv3_1" }
-layer { name: "conv3_2" type: "Convolution" bottom: "conv3_1" top: "conv3_2" convolution_param { num_output: 256 pad: 1 kernel_size: 3 } }
-layer { name: "relu3_2" type: "ReLU" bottom: "conv3_2" top: "conv3_2" }
-layer { name: "conv3_3" type: "Convolution" bottom: "conv3_2" top: "conv3_3" convolution_param { num_output: 256 pad: 1 kernel_size: 3 stride: 2 } }
-layer { name: "relu3_3" type: "ReLU" bottom: "conv3_3" top: "conv3_3" }
-layer { name: "conv3_3norm" type: "BatchNorm" bottom: "conv3_3" top: "conv3_3norm" batch_norm_param { use_global_stats: true eps: 1e-5 } }
-layer { name: "conv4_1" type: "Convolution" bottom: "conv3_3norm" top: "conv4_1" convolution_param { num_output: 512 pad: 1 kernel_size: 3 stride: 1 dilation: 1 } }
-layer { name: "relu4_1" type: "ReLU" bottom: "conv4_1" top: "conv4_1" }
-layer { name: "conv4_2" type: "Convolution" bottom: "conv4_1" top: "conv4_2" convolution_param { num_output: 512 pad: 1 kernel_size: 3 stride: 1 dilation: 1 } }
-layer { name: "relu4_2" type: "ReLU" bottom: "conv4_2" top: "conv4_2" }
-layer { name: "conv4_3" type: "Convolution" bottom: "conv4_2" top: "conv4_3" convolution_param { num_output: 512 pad: 1 kernel_size: 3 stride: 1 dilation: 1 } }
-layer { name: "relu4_3" type: "ReLU" bottom: "conv4_3" top: "conv4_3" }
-layer { name: "conv4_3norm" type: "BatchNorm" bottom: "conv4_3" top: "conv4_3norm" batch_norm_param { use_global_stats: true eps: 1e-5 } }
-layer { name: "conv5_1" type: "Convolution" bottom: "conv4_3norm" top: "conv5_1" convolution_param { num_output: 512 pad: 2 kernel_size: 3 stride: 1 dilation: 2 } }
-layer { name: "relu5_1" type: "ReLU" bottom: "conv5_1" top: "conv5_1" }
-layer { name: "conv5_2" type: "Convolution" bottom: "conv5_1" top: "conv5_2" convolution_param { num_output: 512 pad: 2 kernel_size: 3 stride: 1 dilation: 2 } }
-layer { name: "relu5_2" type: "ReLU" bottom: "conv5_2" top: "conv5_2" }
-layer { name: "conv5_3" type: "Convolution" bottom: "conv5_2" top: "conv5_3" convolution_param { num_output: 512 pad: 2 kernel_size: 3 stride: 1 dilation: 2 } }
-layer { name: "relu5_3" type: "ReLU" bottom: "conv5_3" top: "conv5_3" }
-layer { name: "conv5_3norm" type: "BatchNorm" bottom: "conv5_3" top: "conv5_3norm" batch_norm_param { use_global_stats: true eps: 1e-5 } }
-layer { name: "conv6_1" type: "Convolution" bottom: "conv5_3norm" top: "conv6_1" convolution_param { num_output: 512 pad: 2 kernel_size: 3 dilation: 2 } }
-layer { name: "relu6_1" type: "ReLU" bottom: "conv6_1" top: "conv6_1" }
-layer { name: "conv6_2" type: "Convolution" bottom: "conv6_1" top: "conv6_2" convolution_param { num_output: 512 pad: 2 kernel_size: 3 dilation: 2 } }
-layer { name: "relu6_2" type: "ReLU" bottom: "conv6_2" top: "conv6_2" }
-layer { name: "conv6_3" type: "Convolution" bottom: "conv6_2" top: "conv6_3" convolution_param { num_output: 512 pad: 2 kernel_size: 3 dilation: 2 } }
-layer { name: "relu6_3" type: "ReLU" bottom: "conv6_3" top: "conv6_3" }
-layer { name: "conv6_3norm" type: "BatchNorm" bottom: "conv6_3" top: "conv6_3norm" batch_norm_param { use_global_stats: true eps: 1e-5 } }
-layer { name: "conv7_1" type: "Convolution" bottom: "conv6_3norm" top: "conv7_1" convolution_param { num_output: 512 pad: 1 kernel_size: 3 dilation: 1 } }
-layer { name: "relu7_1" type: "ReLU" bottom: "conv7_1" top: "conv7_1" }
-layer { name: "conv7_2" type: "Convolution" bottom: "conv7_1" top: "conv7_2" convolution_param { num_output: 512 pad: 1 kernel_size: 3 dilation: 1 } }
-layer { name: "relu7_2" type: "ReLU" bottom: "conv7_2" top: "conv7_2" }
-layer { name: "conv7_3" type: "Convolution" bottom: "conv7_2" top: "conv7_3" convolution_param { num_output: 512 pad: 1 kernel_size: 3 dilation: 1 } }
-layer { name: "relu7_3" type: "ReLU" bottom: "conv7_3" top: "conv7_3" }
-layer { name: "conv7_3norm" type: "BatchNorm" bottom: "conv7_3" top: "conv7_3norm" batch_norm_param { use_global_stats: true eps: 1e-5 } }
-layer { name: "conv8_1" type: "Deconvolution" bottom: "conv7_3norm" top: "conv8_1" convolution_param { num_output: 256 pad: 1 kernel_size: 4 stride: 2 dilation: 1 } }
-layer { name: "relu8_1" type: "ReLU" bottom: "conv8_1" top: "conv8_1" }
-layer { name: "conv8_2" type: "Convolution" bottom: "conv8_1" top: "conv8_2" convolution_param { num_output: 256 pad: 1 kernel_size: 3 dilation: 1 } }
-layer { name: "relu8_2" type: "ReLU" bottom: "conv8_2" top: "conv8_2" }
-layer { name: "conv8_3" type: "Convolution" bottom: "conv8_2" top: "conv8_3" convolution_param { num_output: 256 pad: 1 kernel_size: 3 dilation: 1 } }
-layer { name: "relu8_3" type: "ReLU" bottom: "conv8_3" top: "conv8_3" }
-layer { name: "conv8_313" type: "Convolution" bottom: "conv8_3" top: "conv8_313" convolution_param { num_output: 313 kernel_size: 1 stride: 1 dilation: 1 } }
-layer { name: "conv8_313_rh" type: "Scale" bottom: "conv8_313" top: "conv8_313_rh" scale_param { bias_term: false } }
-layer { name: "class8_313_rh" type: "Softmax" bottom: "conv8_313_rh" top: "class8_313_rh" }
-layer { name: "class8_ab" type: "Convolution" bottom: "class8_313_rh" top: "class8_ab" convolution_param { num_output: 2 kernel_size: 1 stride: 1 dilation: 1 } }
-"""
-
-def download_file(url, dest_path):
-    headers = {"User-Agent": "Mozilla/5.0"}
-    r = requests.get(url, headers=headers, stream=True, timeout=60)
-    r.raise_for_status()
-    with open(dest_path, "wb") as f:
-        for chunk in r.iter_content(chunk_size=8192):
-            if chunk:
-                f.write(chunk)
-
+# --- MODELL BETÖLTÉSE (SIGGRAPH17 - TERMÉSZETES BŐRTÓNUSOK) ---
 @st.cache_resource
-def load_colorizer_model():
-    os.makedirs("models", exist_ok=True)
-    prototxt_path = "models/colorization_deploy_v2.prototxt"
-    model_path = "models/colorization_release_v2.caffemodel"
-    pts_path = "models/pts_in_hull.npy"
-
-    from urllib.parse import urlunparse
-    gh_host = "".join(["raw.", "github", "usercontent", ".com"])
-    db_host = "".join(["www.", "drop", "box", ".com"])
-
-    proto_url = urlunparse(("https", gh_host, "/richzhang/colorization/caffe/colorization/models/colorization_deploy_v2.prototxt", "", "", ""))
-    pts_url = urlunparse(("https", gh_host, "/richzhang/colorization/caffe/colorization/resources/pts_in_hull.npy", "", "", ""))
-    model_url = urlunparse(("https", db_host, "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
-
-    # Eredeti prototxt letöltése
-    with st.spinner("Hivatalos modellkonfiguráció letöltése..."):
-        download_file(proto_url, prototxt_path)
-
-    if not os.path.exists(pts_path) or os.path.getsize(pts_path) < 2000:
-        with st.spinner("Színpaletta fájl letöltése..."):
-            download_file(pts_url, pts_path)
-
-    if not os.path.exists(model_path) or os.path.getsize(model_path) < 100_000_000:
-        with st.spinner("AI modell letöltése (129 MB)..."):
-            download_file(model_url, model_path)
-
-    net = cv2.dnn.readNetFromCaffe(prototxt_path, model_path)
-    pts = np.load(pts_path)
-    
-    class8 = net.getLayerId("class8_ab")
-    conv8 = net.getLayerId("conv8_313_rh")
-    pts = pts.transpose().reshape(2, 313, 1, 1)
-    net.getLayer(class8).blobs = [pts.astype("float32")]
-    net.getLayer(conv8).blobs = [np.full([1, 313], 2.606, dtype="float32")]
-    
-    return net
+def load_model():
+    model = siggraph17(pretrained=True).eval()
+    return model
 
 def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
     img_np = np.array(pil_img)
@@ -148,30 +48,16 @@ def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
         res_pil = ImageEnhance.Contrast(res_pil).enhance(contrast_factor)
     return res_pil
 
-def colorize_image(pil_img, net, saturation_boost=1.15):
-    img_rgb = np.array(pil_img.convert("RGB"))
-    scaled = img_rgb.astype("float32") / 255.0
-    lab = cv2.cvtColor(scaled, cv2.COLOR_RGB2LAB)
-
-    resized = cv2.resize(lab, (224, 224))
-    L = cv2.split(resized)[0]
-    L -= 50
-
-    net.setInput(cv2.dnn.blobFromImage(L))
-    ab = net.forward()[0, :, :, :].transpose((1, 2, 0))
-    ab = cv2.resize(ab, (img_rgb.shape[1], img_rgb.shape[0]))
-
-    L_orig = cv2.split(lab)[0]
-    colorized = np.concatenate((L_orig[:, :, np.newaxis], ab), axis=2)
-    colorized = cv2.cvtColor(colorized, cv2.COLOR_LAB2RGB)
-    colorized = np.clip(colorized, 0, 1)
-    colorized = (255 * colorized).astype("uint8")
-
-    res_pil = Image.fromarray(colorized)
+def colorize_image(pil_img, model, saturation_boost=1.15):
+    img_np = np.array(pil_img.convert("RGB"))
+    tens_l_orig, tens_l_rs = preprocess_img(img_np, HW=(256, 256))
+    with torch.no_grad():
+        out_ab = model(tens_l_rs).cpu()
+    out_img = postprocess_tens(tens_l_orig, out_ab)
+    res_pil = Image.fromarray((out_img * 255).astype("uint8"))
     if saturation_boost != 1.0:
         res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
     return res_pil
-
 def prepare_for_cewe(pil_img, paper_size):
     sizes = {
         "Eredeti arány megtartása (300 DPI)": None,
@@ -224,7 +110,7 @@ uploaded_files = st.file_uploader(
 )
 
 if uploaded_files:
-    net = load_colorizer_model() if do_colorize else None
+    model = load_model() if do_colorize else None
     zip_buffer = io.BytesIO()
     
     with zipfile.ZipFile(zip_buffer, "w") as zf:
@@ -233,7 +119,7 @@ if uploaded_files:
             processed = sharpen_and_denoise(orig_img, sharpness, contrast)
             
             if do_colorize:
-                processed = colorize_image(processed, net, saturation)
+                processed = colorize_image(processed, model, saturation)
                 processed = ImageEnhance.Sharpness(processed).enhance(1.15)
             
             final_img = prepare_for_cewe(processed, cewe_format)
