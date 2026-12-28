@@ -111,9 +111,11 @@ def load_colorizer_model():
         f.write(PROTOTXT_CONTENT)
 
     from urllib.parse import urlunparse
-    pts_url = urlunparse(("https", "huggingface.co", "/spaces/fffiloni/OpenCV-Colorization/resolve/main/pts_in_hull.npy", "", "", ""))
-    model_url_1 = urlunparse(("https", "huggingface.co", "/spaces/fffiloni/OpenCV-Colorization/resolve/main/colorization_release_v2.caffemodel", "", "", ""))
-    model_url_2 = urlunparse(("https", "https://dropbox.com", "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
+    pts_url = urlunparse(("https", "https://githubusercontent.com", "/richzhang/colorization/caffe/colorization/resources/pts_in_hull.npy", "", "", ""))
+    model_url_1 = urlunparse(("https", "https://dropbox.com", "/s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel", "", "dl=1", ""))
+    model_url_2 = urlunparse(("https", "huggingface.co", "/spaces/realrohilbansal/pix2pixcolorizer-py/resolve/main/colorization_release_v2.caffemodel", "", "", ""))
+
+
 
     if not os.path.exists(pts_path) or os.path.getsize(pts_path) < 2000:
         with st.spinner("Színpaletta fájl letöltése..."):
