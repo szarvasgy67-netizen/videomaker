@@ -32,6 +32,14 @@ if not check_password():
     st.stop()
 
 # --- AI MODELL LETÖLTÉSE ÉS BETÖLTÉSE ---
+def download_file(url, dest_path):
+    r = requests.get(url, stream=True, timeout=60)
+    r.raise_for_status()
+    with open(dest_path, "wb") as f:
+        for chunk in r.iter_content(chunk_size=8192):
+            if chunk:
+                f.write(chunk)
+
 @st.cache_resource
 def load_colorizer_model():
     os.makedirs("models", exist_ok=True)
@@ -39,19 +47,45 @@ def load_colorizer_model():
     model_path = "models/colorization_release_v2.caffemodel"
     pts_path = "models/pts_in_hull.npy"
 
-    urls = {
-        prototxt_path: "https://githubusercontent.com",
-        pts_path: "https://github.com",
-        model_path: "https://dropbox.com"
-    }
+    files_to_download = [
+        (
+            prototxt_path,
+            [
+                "https://githubusercontent.com",
+                "https://githubusercontent.com"
+            ]
+        ),
+        (
+            pts_path,
+            [
+                "https://githubusercontent.com",
+                "https://githubusercontent.com"
+            ]
+        ),
+        (
+            model_path,
+            [
+                "https://huggingface.co",
+                "https://dropbox.com"
+            ]
+        )
+    ]
 
-    for path, url in urls.items():
-        if not os.path.exists(path):
+    for path, url_list in files_to_download:
+        if not os.path.exists(path) or os.path.getsize(path) < 1000:
             with st.spinner(f"AI modell letöltése ({os.path.basename(path)})... Ez csak az első indításkor történik meg."):
-                r = requests.get(url, stream=True)
-                with open(path, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=8192):
-                        f.write(chunk)
+                success = False
+                for url in url_list:
+                    try:
+                        download_file(url, path)
+                        if os.path.exists(path) and os.path.getsize(path) > 1000:
+                            success = True
+                            break
+                    except Exception:
+                        continue
+                if not success:
+                    st.error(f"Nem sikerült letölteni a következő fájlt: {os.path.basename(path)}")
+                    st.stop()
 
     net = cv2.dnn.readNetFromCaffe(prototxt_path, model_path)
     pts = np.load(pts_path)
