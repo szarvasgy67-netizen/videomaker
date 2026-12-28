@@ -9,7 +9,29 @@ import requests
 
 st.set_page_config(page_title="AI Fotórestaurátor & CEWE Előkészítő", layout="wide")
 
-# --- AI MODELL LETÖLTÉSE ÉS BETÖLTÉSE (GYORSÍTÓTÁRAZVA) ---
+# --- JELSZÓVÉDELEM ---
+def check_password():
+    def password_entered():
+        if st.session_state["password"] == st.secrets["APP_PASSWORD"]:
+            st.session_state["password_correct"] = True
+            del st.session_state["password"]
+        else:
+            st.session_state["password_correct"] = False
+
+    if st.session_state.get("password_correct", False):
+        return True
+
+    st.title("🔒 Privát Családi Fotórestaurátor")
+    st.text_input("Kérlek, add meg a jelszót a belépéshez:", type="password", on_change=password_entered, key="password")
+    
+    if "password_correct" in st.session_state and not st.session_state["password_correct"]:
+        st.error("😕 Hibás jelszó! Próbáld újra.")
+    return False
+
+if not check_password():
+    st.stop()
+
+# --- AI MODELL LETÖLTÉSE ÉS BETÖLTÉSE ---
 @st.cache_resource
 def load_colorizer_model():
     os.makedirs("models", exist_ok=True)
@@ -44,11 +66,9 @@ def load_colorizer_model():
 
 # --- KÉPFELDOLGOZÓ FÜGGVÉNYEK ---
 def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
-    # Finom zajszűrés a régi papírszemcsék ellen, miközben az élek megmaradnak
     img_np = np.array(pil_img)
     denoised = cv2.bilateralFilter(img_np, d=5, sigmaColor=35, sigmaSpace=35)
     
-    # Unsharp Mask (professzionális élesítés arcokhoz)
     gaussian = cv2.GaussianBlur(denoised, (0, 0), 2.0)
     unsharp = cv2.addWeighted(denoised, 1.0 + (sharpness_factor - 1.0) * 0.8, gaussian, -(sharpness_factor - 1.0) * 0.8, 0)
     
@@ -82,7 +102,6 @@ def colorize_image(pil_img, net, saturation_boost=1.15):
     return res_pil
 
 def prepare_for_cewe(pil_img, paper_size):
-    # CEWE 300 DPI szabvány méretek pixelben
     sizes = {
         "Eredeti arány megtartása (300 DPI)": None,
         "10x15 cm (1205 x 1795 px)": (1205, 1795),
@@ -94,18 +113,16 @@ def prepare_for_cewe(pil_img, paper_size):
     if target is None:
         return pil_img
 
-    # Álló vagy fekvő tájolás automatikus felismerése
     w, h = pil_img.size
     target_w, target_h = (target[0], target[1]) if w < h else (target[1], target[0])
 
-    # Arányos átméretezés és fehér szegély (passepartout), hogy ne vágjon le fejeket a CEWE gép!
     pil_img.thumbnail((target_w, target_h), Image.Resampling.LANCZOS)
     canvas = Image.new("RGB", (target_w, target_h), (255, 255, 255))
     offset = ((target_w - pil_img.width) // 2, (target_h - pil_img.height) // 2)
     canvas.paste(pil_img, offset)
     return canvas
 
-# --- FELHASZNÁLÓI FELÜLET (UI) ---
+# --- FŐ ALKALMAZÁS ---
 st.title("🖼️ Régi Fotó Színező, Élesítő & CEWE Nyomtatás Előkészítő")
 st.markdown("Tölts fel régi fekete-fehér tablóképeket! A program kiélesíti a részleteket, kiszínezi a fotót, és **300 DPI-s, vágásbiztos CEWE fotópapír-méretre** alakítja.")
 
@@ -144,19 +161,14 @@ if uploaded_files:
         for idx, file in enumerate(uploaded_files):
             orig_img = Image.open(file).convert("RGB")
             
-            # 1. Élesítés és zajszűrés
             processed = sharpen_and_denoise(orig_img, sharpness, contrast)
             
-            # 2. Színezés (ha kérte a felhasználó)
             if do_colorize:
                 processed = colorize_image(processed, net, saturation)
-                # Utólagos finom élesítés a színezés után
                 processed = ImageEnhance.Sharpness(processed).enhance(1.15)
             
-            # 3. CEWE 300 DPI nyomtatási előkészítés
             final_img = prepare_for_cewe(processed, cewe_format)
             
-            # Megjelenítés egymás mellett
             st.subheader(f"📷 {file.name}")
             col1, col2 = st.columns(2)
             with col1:
@@ -164,7 +176,6 @@ if uploaded_files:
             with col2:
                 st.image(final_img, caption="Kész (Színezett, élesített, CEWE-kész)", use_container_width=True)
             
-            # Mentés memóriába (300 DPI JPEG)
             img_bytes = io.BytesIO()
             final_img.save(img_bytes, format="JPEG", quality=95, dpi=(300, 300))
             clean_name = f"CEWE_{os.path.splitext(file.name)[0]}.jpg"
@@ -180,7 +191,6 @@ if uploaded_files:
             zf.writestr(clean_name, img_bytes.getvalue())
             st.divider()
 
-    # Összes kép letöltése egyben
     if len(uploaded_files) > 1:
         st.success(f"Minden ({len(uploaded_files)} db) kép elkészült 300 DPI-s CEWE nyomtatási minőségben!")
         st.download_button(
