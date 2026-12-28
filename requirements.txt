@@ -1,3 +1,4 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
 streamlit
 opencv-python-headless
 numpy
@@ -5,4 +6,4 @@ Pillow
 scikit-image
 torch
 torchvision
-colorizers
+git+https://github.com/richzhang/colorization.git
