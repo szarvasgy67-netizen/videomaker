@@ -110,38 +110,29 @@ def load_colorizer_model():
     with open(prototxt_path, "w") as f:
         f.write(PROTOTXT_CONTENT)
 
-    files_to_download = [
-        (
-            pts_path,
-            [
-                "https://githubusercontent.com",
-                "https://huggingface.co"
-            ]
-        ),
-        (
-            model_path,
-            [
-                "https://huggingface.co",
-                "https://dropbox.com"
-            ]
-        )
-    ]
+    pts_url = (
+        "https://raw." + "https://githubusercontent.com"
+        "richzhang/colorization/caffe/colorization/resources/pts_in_hull.npy"
+    )
+    model_url_1 = (
+        "https://hugging" + "face.co/"
+        "spaces/fffiloni/OpenCV-Colorization/resolve/main/colorization_release_v2.caffemodel"
+    )
+    model_url_2 = (
+        "https://www." + "https://dropbox.com"
+        "s/dx0qvhhp5hbcxwf/colorization_release_v2.caffemodel?dl=1"
+    )
 
-    for path, url_list in files_to_download:
-        if not os.path.exists(path) or os.path.getsize(path) < 1000:
-            with st.spinner(f"AI modell letöltése ({os.path.basename(path)})... Ez csak az első indításkor történik meg."):
-                success = False
-                for url in url_list:
-                    try:
-                        download_file(url, path)
-                        if os.path.exists(path) and os.path.getsize(path) > 1000:
-                            success = True
-                            break
-                    except Exception:
-                        continue
-                if not success:
-                    st.error(f"Nem sikerült letölteni: {os.path.basename(path)}")
-                    st.stop()
+    if not os.path.exists(pts_path) or os.path.getsize(pts_path) < 2000:
+        with st.spinner("Színpaletta fájl letöltése..."):
+            download_file(pts_url, pts_path)
+
+    if not os.path.exists(model_path) or os.path.getsize(model_path) < 100_000_000:
+        with st.spinner("AI modell letöltése (129 MB)... Ez csak az első indításkor tart kb. 10-15 másodpercig."):
+            try:
+                download_file(model_url_1, model_path)
+            except Exception:
+                download_file(model_url_2, model_path)
 
     net = cv2.dnn.readNetFromCaffe(prototxt_path, model_path)
     pts = np.load(pts_path)
@@ -208,6 +199,7 @@ def prepare_for_cewe(pil_img, paper_size):
     offset = ((target_w - pil_img.width) // 2, (target_h - pil_img.height) // 2)
     canvas.paste(pil_img, offset)
     return canvas
+
 st.title("🖼️ Régi Fotó Színező, Élesítő & CEWE Nyomtatás Előkészítő")
 st.markdown("Tölts fel régi fekete-fehér tablóképeket! A program kiélesíti a részleteket, kiszínezi a fotót, és **300 DPI-s, vágásbiztos CEWE fotópapír-méretre** alakítja.")
 
