@@ -148,6 +148,10 @@ def colorize_ddcolor_cloud(pil_img, saturation_boost=1.05):
         if saturation_boost != 1.0:
             res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
         return res_pil
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
 
 
 def prepare_for_cewe(pil_img, paper_size):
