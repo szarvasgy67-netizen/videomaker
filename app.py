@@ -5,11 +5,8 @@ from PIL import Image, ImageEnhance
 import io
 import zipfile
 import os
-import requests
 import torch
-import torch.nn as nn
 from skimage import color
-from urllib.parse import urlunparse
 
 st.set_page_config(page_title="AI Fotórestaurátor & CEWE Előkészítő", layout="wide")
 
@@ -35,73 +32,15 @@ def check_password():
 if not check_password():
     st.stop()
 
-# --- BEÉPÍTETT SIGGRAPH17 PYTORCH ARCHITEKTÚRA ---
-class SIGGRAPHGenerator(nn.Module):
-    def __init__(self, norm_layer=nn.BatchNorm2d):
-        super().__init__()
-        model1 = [nn.Conv2d(4, 64, 3, 1, 1), nn.ReLU(True), nn.Conv2d(64, 64, 3, 1, 1), nn.ReLU(True), norm_layer(64)]
-        model2 = [nn.Conv2d(64, 128, 3, 1, 1), nn.ReLU(True), nn.Conv2d(128, 128, 3, 1, 1), nn.ReLU(True), norm_layer(128)]
-        model3 = [nn.Conv2d(128, 256, 3, 1, 1), nn.ReLU(True), nn.Conv2d(256, 256, 3, 1, 1), nn.ReLU(True), nn.Conv2d(256, 256, 3, 1, 1), nn.ReLU(True), norm_layer(256)]
-        model4 = [nn.Conv2d(256, 512, 3, 1, 1), nn.ReLU(True), nn.Conv2d(512, 512, 3, 1, 1), nn.ReLU(True), nn.Conv2d(512, 512, 3, 1, 1), nn.ReLU(True), norm_layer(512)]
-        model5 = [nn.Conv2d(512, 512, 3, 1, 2, dilation=2), nn.ReLU(True), nn.Conv2d(512, 512, 3, 1, 2, dilation=2), nn.ReLU(True), nn.Conv2d(512, 512, 3, 1, 2, dilation=2), nn.ReLU(True), norm_layer(512)]
-        model6 = [nn.Conv2d(512, 512, 3, 1, 2, dilation=2), nn.ReLU(True), nn.Conv2d(512, 512, 3, 1, 2, dilation=2), nn.ReLU(True), nn.Conv2d(512, 512, 3, 1, 2, dilation=2), nn.ReLU(True), norm_layer(512)]
-        model7 = [nn.Conv2d(512, 512, 3, 1, 1), nn.ReLU(True), nn.Conv2d(512, 512, 3, 1, 1), nn.ReLU(True), nn.Conv2d(512, 512, 3, 1, 1), nn.ReLU(True), norm_layer(512)]
-        model8up = [nn.ConvTranspose2d(512, 256, 4, 2, 1)]
-        model3short8 = [nn.Conv2d(256, 256, 3, 1, 1)]
-        model8 = [nn.ReLU(True), nn.Conv2d(256, 256, 3, 1, 1), nn.ReLU(True), nn.Conv2d(256, 256, 3, 1, 1), nn.ReLU(True), norm_layer(256)]
-        model9up = [nn.ConvTranspose2d(256, 128, 4, 2, 1)]
-        model2short9 = [nn.Conv2d(128, 128, 3, 1, 1)]
-        model9 = [nn.ReLU(True), nn.Conv2d(128, 128, 3, 1, 1), nn.ReLU(True), norm_layer(128)]
-        model10up = [nn.ConvTranspose2d(128, 128, 4, 2, 1)]
-        model1short10 = [nn.Conv2d(64, 128, 3, 1, 1)]
-        model10 = [nn.ReLU(True), nn.Conv2d(128, 128, 3, 1, 1), nn.LeakyReLU(negative_slope=.2)]
-        model_out = [nn.Conv2d(128, 2, 1, 1, 0), nn.Tanh()]
-
-        self.model1 = nn.Sequential(*model1)
-        self.model2 = nn.Sequential(*model2)
-        self.model3 = nn.Sequential(*model3)
-        self.model4 = nn.Sequential(*model4)
-        self.model5 = nn.Sequential(*model5)
-        self.model6 = nn.Sequential(*model6)
-        self.model7 = nn.Sequential(*model7)
-        self.model8up = nn.Sequential(*model8up)
-        self.model8 = nn.Sequential(*model8)
-        self.model9up = nn.Sequential(*model9up)
-        self.model9 = nn.Sequential(*model9)
-        self.model10up = nn.Sequential(*model10up)
-        self.model10 = nn.Sequential(*model10)
-        self.model3short8 = nn.Sequential(*model3short8)
-        self.model2short9 = nn.Sequential(*model2short9)
-        self.model1short10 = nn.Sequential(*model1short10)
-        self.model_out = nn.Sequential(*model_out)
-
-    def forward(self, input_A):
-        B, _, H, W = input_A.shape
-        zeros = torch.zeros((B, 3, H, W), device=input_A.device)
-        conv1_2 = self.model1(torch.cat(((input_A - 50.) / 100., zeros), dim=1))
-        conv2_2 = self.model2(conv1_2[:, :, ::2, ::2])
-        conv3_3 = self.model3(conv2_2[:, :, ::2, ::2])
-        conv4_3 = self.model4(conv3_3[:, :, ::2, ::2])
-        conv5_3 = self.model5(conv4_3)
-        conv6_3 = self.model6(conv5_3)
-        conv7_3 = self.model7(conv6_3)
-        conv8_up = self.model8up(conv7_3) + self.model3short8(conv3_3)
-        conv8_3 = self.model8(conv8_up)
-        conv9_up = self.model9up(conv8_3) + self.model2short9(conv2_2)
-        conv9_3 = self.model9(conv9_up)
-        conv10_up = self.model10up(conv9_3) + self.model1short10(conv1_2)
-        conv10_2 = self.model10(conv10_up)
-        return self.model_out(conv10_2) * 110.
-
+# --- HIVATALOS MODELL BETÖLTÉSE (SIGGRAPH17) ---
 @st.cache_resource
 def load_model():
-    model = SIGGRAPHGenerator()
-    host = "".join(["colorizers.", "s3.", "us-east-2.", "amazonaws.", "com"])
-    weights_url = urlunparse(("https", host, "/siggraph17-df00044c.pth", "", "", ""))
-    state_dict = torch.hub.load_state_dict_from_url(weights_url, map_location="cpu", check_hash=True)
-    model.load_state_dict(state_dict)
+    repo = "/".join(["richzhang", "colorization"])
+    model = torch.hub.load(repo, "siggraph17", pretrained=True, trust_repo=True)
     model.eval()
     return model
+
+# --- KÉPFELDOLGOZÓ FÜGGVÉNYEK ---
 def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
     img_np = np.array(pil_img)
     denoised = cv2.bilateralFilter(img_np, d=5, sigmaColor=35, sigmaSpace=35)
@@ -116,7 +55,6 @@ def colorize_image(pil_img, model, saturation_boost=1.15):
     img_np = np.array(pil_img.convert("RGB"))
     orig_h, orig_w = img_np.shape[:2]
 
-    # LAB színtérre alakítás és átméretezés 256x256-ra a modellhez
     img_lab_orig = color.rgb2lab(img_np)
     tens_l_orig = torch.Tensor(img_lab_orig[:, :, 0])[None, None, :, :]
 
@@ -135,7 +73,6 @@ def colorize_image(pil_img, model, saturation_boost=1.15):
     if saturation_boost != 1.0:
         res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
     return res_pil
-
 def prepare_for_cewe(pil_img, paper_size):
     sizes = {
         "Eredeti arány megtartása (300 DPI)": None,
