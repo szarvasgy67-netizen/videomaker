@@ -75,13 +75,25 @@ def load_model():
 # --- KÉPFELDOLGOZÓ FÜGGVÉNYEK ---
 def sharpen_and_denoise(pil_img, sharpness_factor, contrast_factor):
     img_np = np.array(pil_img)
+    # Finom zajszűrés
     denoised = cv2.bilateralFilter(img_np, d=5, sigmaColor=35, sigmaSpace=35)
-    gaussian = cv2.GaussianBlur(denoised, (0, 0), 2.0)
-    unsharp = cv2.addWeighted(denoised, 1.0 + (sharpness_factor - 1.0) * 0.8, gaussian, -(sharpness_factor - 1.0) * 0.8, 0)
+    
+    # CLAHE (adaptív kontrasztkiemelés, ami a halvány arcok és ruhák részleteit is előhozza)
+    lab = cv2.cvtColor(denoised, cv2.COLOR_RGB2LAB)
+    l, a, b = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    l = clahe.apply(l)
+    enhanced_np = cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2RGB)
+
+    # Élesítés
+    gaussian = cv2.GaussianBlur(enhanced_np, (0, 0), 1.5)
+    unsharp = cv2.addWeighted(enhanced_np, 1.0 + (sharpness_factor - 1.0) * 0.9, gaussian, -(sharpness_factor - 1.0) * 0.9, 0)
+    
     res_pil = Image.fromarray(unsharp)
     if contrast_factor != 1.0:
         res_pil = ImageEnhance.Contrast(res_pil).enhance(contrast_factor)
     return res_pil
+
 
 def colorize_image(pil_img, model, saturation_boost=1.15):
     # Memóriavédelem: max. 1600 px-re kicsinyítés (CEWE 10x15 / 15x20 cm-hez még mindig 300 DPI!)
