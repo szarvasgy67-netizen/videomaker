@@ -123,22 +123,32 @@ def colorize_ddcolor_cloud(pil_img, saturation_boost=1.05):
         tmp_path = tmp.name
 
     try:
-        space_name = "/".join(["piddnad", "DDColor"])
-        client = Client(space_name)
-        result = client.predict(
-            img=handle_file(tmp_path),
-            model_size="large",
-            input_size=512,
-            api_name="/predict"
-        )
-        out_path = result[0] if isinstance(result, (list, tuple)) else result
-        res_pil = Image.open(out_path).convert("RGB")
+        spaces = [
+            "/".join(["piddnad", "DDColor"]),
+            "/".join(["fffiloni", "DDColor"]),
+            "/".join(["modelscope", "DDColor"])
+        ]
+        res_pil = None
+        for space_name in spaces:
+            try:
+                client = Client(space_name)
+                result = client.predict(
+                    img=handle_file(tmp_path),
+                    model_size="large",
+                    input_size=512,
+                    api_name="/predict"
+                )
+                out_path = result[0] if isinstance(result, (list, tuple)) else result
+                res_pil = Image.open(out_path).convert("RGB")
+                break
+            except Exception:
+                continue
+        if res_pil is None:
+            raise RuntimeError("Minden felhős szerver foglalt")
         if saturation_boost != 1.0:
             res_pil = ImageEnhance.Color(res_pil).enhance(saturation_boost)
         return res_pil
-    finally:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
+
 
 def prepare_for_cewe(pil_img, paper_size):
     sizes = {
