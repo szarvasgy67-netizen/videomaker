@@ -33,7 +33,8 @@ if not check_password():
 
 # --- AI MODELL LETÖLTÉSE ÉS BETÖLTÉSE ---
 def download_file(url, dest_path):
-    r = requests.get(url, stream=True, timeout=60)
+    headers = {"User-Agent": "Mozilla/5.0"}
+    r = requests.get(url, headers=headers, stream=True, timeout=60)
     r.raise_for_status()
     with open(dest_path, "wb") as f:
         for chunk in r.iter_content(chunk_size=8192):
@@ -65,8 +66,8 @@ def load_colorizer_model():
         (
             model_path,
             [
-                "https://huggingface.co",
-                "https://dropbox.com"
+                "https://dropbox.com",
+                "https://huggingface.co"
             ]
         )
     ]
